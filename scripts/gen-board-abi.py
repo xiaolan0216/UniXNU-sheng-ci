@@ -45,6 +45,7 @@ LEGACY_PROTOTYPES = {
     'applyStateRequest': 'int applyStateRequest(OriginalLegacyStateRequest *,bool)',
     'cancelSwapsAfterTimeout': 'bool cancelSwapsAfterTimeout()',
     'create_default_fb_surface': 'void create_default_fb_surface()',
+    'protectionBits': 'uint64_t protectionBits()',
 }
 # The slots the macOS family leaves pure that the reference build's fixtures do not name, with the oracle's method name: the
 # backend implements them as the virtual-machine display does. Every other family slot keeps the family's own code.
@@ -334,6 +335,7 @@ def legacy_fixture(kc, oracle, reference, build):
                '_native_legacy_vsync_notify': (entry, '__ZN25IOMobileFramebufferLegacy26swap_notify_dispatch_gatedEyyy'),
                '_native_legacy_set_refresh_properties': (entry, '__ZN25IOMobileFramebufferLegacy27setDisplayRefreshPropertiesEv'),
                '_native_legacy_swap_info_dispatch': (entry, '__ZN25IOMobileFramebufferLegacy31swap_info_notify_dispatch_gatedEPNS_12SwapInfoBlobE'),
+               '_native_legacy_relbufinfo_notify_dispatch': (entry, '__ZN25IOMobileFramebufferLegacy26relbufinfo_notify_dispatchEjyy'),
                # The display's timing and color elements (macOS reads its modes from them): IOAVFamily's constructors.
                '_native_legacy_ioav_timing': ('com.apple.iokit.IOAVFamily', IOAV_TIMING),
                '_native_legacy_ioav_timing_colors': ('com.apple.iokit.IOAVFamily', IOAV_TIMING_COLORS),
