@@ -296,7 +296,13 @@ ramdisk_max_bytes = 199229440
 "SoftwareAES" = "build-gop-legacy-display-27.py"
 
 ["os_overrides"."macos-27.3-26C5035r"."payload"]
-"timeout" = 1
+# Negative timeout: UniXNULib/Menu.c treats Timeout < 0 as "wait for input" when an input
+# device is present (RemainingMs = -1), so the menu stays up until a key is pressed
+# instead of booting the default entry after one second. The macOS image needs this
+# because the first boot must choose "Initialize macOS Data and boot" by hand, and a
+# one-second window is not enough to reach the buttons. Set it back to 1 (or 3) once the
+# Data store exists and the default Boot entry is what should run unattended.
+"timeout" = -1
 # The macOS kernel collection, Data seed, and GPU addon (NativeMetal direct Adreno 740 Metal plugin, zlib-compressed).
 # iPadOS 17 and 26 images boot on this device with 208 MiB.
 "size_mib" = 256
