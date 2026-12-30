@@ -198,6 +198,100 @@ jobs:
       - name: Prepare installation seed and root policies
         working-directory: UniXNU
         run: |
+          # The pinned board.toml defines the macOS "Initialize macOS Data and boot" entry
+          # (payload.install, confirm_args ["data-reset=1"]) and then names payload.install
+          # in the sibling `remove` list. profiles.py pops the remove entries AFTER merging
+          # the override, so the entry does not survive:
+          #
+          #     chosen  = overrides.get(os_name)
+          #     removed = chosen.pop('remove')
+          #     result  = merge(result, chosen)
+          #     for dotted in removed: node.pop(leaf)      # payload.install disappears
+          #
+          # The board's own comment explains the intent: "the remove list drops it for that
+          # reason; a payload meant for initializing Data takes payload.install out of the
+          # remove list". The pin therefore ships a payload for a machine that ALREADY has a
+          # Data store. A fresh install has none, so the entry must come back or the seed
+          # has no consumer and the tablet can never reach the desktop.
+          #
+          # This is the only board change; every pinned revision stays as recorded.
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          path = Path('../device/board.toml')
+          text = path.read_text()
+          section = '["os_overrides"."macos-27.3-26C5035r"]'
+          start = text.index(section)
+          # The remove list is the first `"remove" = [` after this header.
+          m = re.search(r'"remove"\s*=\s*\[', text[start:])
+          if not m:
+              raise SystemExit('no remove list under the macOS override')
+          list_start = start + m.end()
+          list_end = text.index(']', list_start)
+          body = text[list_start:list_end]
+          if '"payload.install"' not in body:
+              print('payload.install is already absent from the remove list; nothing to do')
+          else:
+              new_body = re.sub(r'\s*"payload\.install",?', '', body, count=1)
+              new_body = new_body.replace(',,', ',')
+              new_body = re.sub(r'\[\s*,\s*', '[', new_body)
+              new_body = re.sub(r',\s*\]', ']', new_body)
+              text = text[:list_start] + new_body + text[list_end:]
+              path.write_text(text)
+              print('removed payload.install from the macOS remove list')
+          PY
+          echo "=== resulting remove list ==="
+          python3 - <<'PY'
+          import re, tomllib
+          from pathlib import Path
+
+          board = tomllib.loads(Path('../device/board.toml').read_text())
+          mac = board['os_overrides']['macos-27.3-26C5035r']
+          print('  remove:', mac['remove'])
+          print('  payload.install defined:', 'install' in mac['payload'])
+          assert 'payload.install' not in mac['remove'], 'still present'
+          assert 'install' in mac['payload'], 'the entry definition is missing'
+          print('  OK: the initialize entry will survive the merge')
+          PY
+
+          # The pinned override also sets payload.timeout = 1, which the board comments as
+          # "The menu counts down one second instead of waiting for a key". Menu.c treats a
+          # negative Timeout as "wait for input" when an input device is present
+          # (RemainingMs = -1); with no input device it falls back to fallback_timeout, so an
+          # unattended boot is still possible. One second is not enough to pick the
+          # initialize entry on a tablet, so hold the menu open.
+          python3 - <<'PY'
+          import re, tomllib
+          from pathlib import Path
+
+          path = Path('../device/board.toml')
+          text = path.read_text()
+          section = '["os_overrides"."macos-27.3-26C5035r"."payload"]'
+          start = text.index(section)
+          end = text.index('[', start + len(section))
+          block = text[start:end]
+          new_block, n = re.subn(r'"timeout"\s*=\s*1\s*\n', '"timeout" = -1\n', block, count=1)
+          if n == 0:
+              print('note: the macOS override has no "timeout" = 1 to change')
+          else:
+              text = text[:start] + new_block + text[end:]
+              path.write_text(text)
+              print('set the macOS payload timeout to -1 (wait for a key)')
+          board = tomllib.loads(path.read_text())
+          mac = board['os_overrides']['macos-27.3-26C5035r']['payload']
+          print('  macOS payload timeout now:', mac.get('timeout'))
+          assert mac.get('timeout') == -1, 'timeout was not applied'
+          PY
+          echo "=== the two board changes, as the merge sees them ==="
+          python3 - <<'PY'
+          import tomllib
+          from pathlib import Path
+          mac = tomllib.loads(Path('../device/board.toml').read_text())['os_overrides']['macos-27.3-26C5035r']
+          print('  remove list      :', mac['remove'])
+          print('  payload.timeout  :', mac['payload'].get('timeout'))
+          print('  install entry    :', mac['payload']['install']['title'])
+          PY
           # The pinned Ath12kWifi (70c9b342e2d2) predates the fix below and fails at
           # `git clone --depth 1 --branch <ref>`: for a MOVING branch such as FreeBSD's
           # releng/15.1, HEAD lands on the branch tip at clone time, so the assertion
