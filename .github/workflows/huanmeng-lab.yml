@@ -157,9 +157,25 @@ jobs:
 
       - name: Install build tools
         run: |
-          brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup unifdef openssl@3 zstd blacktop/tap/ipsw glslang
-          LLVM_PREFIX=$(brew --prefix llvm)
-          LLD_PREFIX=$(brew --prefix lld)
+          # The firmware must be built with LLVM 22, not whatever `llvm` resolves to today.
+          # huanmeng's own working workflow installs llvm@22 and lld@22 and points the
+          # uefi-toolchain symlinks at those keg-only formulae:
+          #
+          #     for name in ('clang', 'llvm-lib', 'llvm-rc', 'lld-link'):
+          #         package = 'lld@22' if name == 'lld-link' else 'llvm@22'
+          #         (toolchain / name).symlink_to('/opt/homebrew/opt/<package>/bin/<name>')
+          #
+          # Using the default `llvm`/`lld` made the UEFI link fail with
+          #
+          #     lld-link: error: undefined symbol: BaseDebugLibSerialPortConstructor
+          #       referenced by Silicon/Silicium/SiliciumPkg/Sec/Sec.c
+          #
+          # The firmware's EDK II rules produce CLANGPDB objects, and a different major LLVM
+          # resolves them differently. The default llvm is still installed and used for Mesa
+          # and the NativeMetal plugin, which need the current clang.
+          brew install dtc llvm lld llvm@22 lld@22 cmake mtools ninja bison pkgconf rustup unifdef openssl@3 zstd blacktop/tap/ipsw glslang
+          LLVM22_PREFIX=$(brew --prefix llvm@22)
+          LLD22_PREFIX=$(brew --prefix lld@22)
           BISON_PREFIX=$(brew --prefix bison)
           {
             echo "$HOME/.cargo/bin"
@@ -168,12 +184,16 @@ jobs:
           TOOLCHAIN_DIR="$(pwd)/uefi-toolchain"
           mkdir -p "$TOOLCHAIN_DIR"
           for name in clang llvm-lib llvm-rc llvm-nm llvm-objcopy; do
-            ln -sf "$LLVM_PREFIX/bin/$name" "$TOOLCHAIN_DIR/$name"
+            ln -sf "$LLVM22_PREFIX/bin/$name" "$TOOLCHAIN_DIR/$name"
           done
-          ln -sf "$LLD_PREFIX/bin/lld-link" "$TOOLCHAIN_DIR/lld-link"
+          ln -sf "$LLD22_PREFIX/bin/lld-link" "$TOOLCHAIN_DIR/lld-link"
           echo "CLANG_BIN=$TOOLCHAIN_DIR/" >> "$GITHUB_ENV"
           echo "NATIVE_METAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
           echo "UNIXNU_NATIVEMETAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
+          echo "=== firmware toolchain (must be LLVM 22) ==="
+          "$TOOLCHAIN_DIR/clang" --version | head -2
+          "$TOOLCHAIN_DIR/lld-link" --version
+          echo "default llvm for Mesa/NativeMetal: $(brew --prefix llvm)"
 
           # Rust: the pinned scripts/build-native-metal-plugin.py hardcodes 1.98.0 in four
           # places and its host check demands that exact channel WITH rust-src:
