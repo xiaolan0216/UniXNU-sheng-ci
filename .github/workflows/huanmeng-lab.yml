@@ -203,8 +203,29 @@ jobs:
         with:
           key: huanmeng-cd88dp6-build-${{ runner.os }}-${{ github.run_id }}
           restore-keys: huanmeng-cd88dp6-build-${{ runner.os }}-
+          # NOTE: UniXNU/out/feeds is deliberately NOT cached. firmware.py applies the board
+          # patch Resources/MuPatches/Gic-Spurious.patch into out/feeds/mu_basecore-8f10084c
+          # and reverses it in a finally block:
+          #
+          #     applied = []
+          #     try:
+          #         git apply --check; git apply        # appended to `applied`
+          #         build ...
+          #     finally:
+          #         for path in reversed(applied): git apply --reverse
+          #
+          # A normal exception reverts, but a SIGKILL (a hosted runner being reclaimed, which
+          # happened repeatedly today) does not. Run 52792330856's log shows the apply at
+          # lines 2205-2206 and NO 'apply --reverse' anywhere, so that run left the edk2
+          # checkout patched. Saving out/feeds with `if: always()` would then persist a dirty
+          # tree, and a later run restoring it would start with a checkout where the same
+          # patch cannot be applied again - which is consistent with the firmware link then
+          # failing on an undefined BaseDebugLibSerialPortConstructor.
+          #
+          # The feeds are shallow, blobless, sparse git checkouts at pinned revisions, so
+          # refetching them is cheap. The Mesa and firmware caches that actually save time
+          # remain, and each is content-verified by its consumer.
           path: |
-            UniXNU/out/feeds
             UniXNU/.cache/mesa-work
             UniXNU/.cache/mesa-venv
             UniXNU/.cache/mesa-tools
@@ -571,7 +592,6 @@ jobs:
       # Only inputs and verified build caches go in, never the final products. Each entry
       # is re-verified by the code that consumes it, so a restored copy cannot silently
       # change the output:
-      #   * out/feeds                     git checkouts at pinned revisions
       #   * .cache/mesa-work              checked against EXPECTED_MESA_COMMIT
       #   * .cache/mesa-venv, mesa-tools  Mesa build environment
       #   * build/mesa-tu-macos27         the 14 arm64e compiler archives, each lipo-checked
@@ -579,16 +599,18 @@ jobs:
       #   * NativeMetal/target            Rust artifacts, keyed on a source stamp
       #   * device/drivers/Ath12kWifi/deps        checked against tools/source-lock.json
       #   * device/.cache/firmware        size and SHA-256 checked against its manifest
-      # Paths come from build-native-metal-plugin.py: ROOT/.cache/mesa-work,
-      # ROOT/build/mesa-tu-macos27, ROOT/build/native-metal-air-seed-macos27, where ROOT is
-      # the UniXNU checkout.
+      #
+      # UniXNU/out/feeds is deliberately EXCLUDED. It holds the edk2 checkout that
+      # firmware.py patches with Resources/MuPatches/Gic-Spurious.patch and reverses only in
+      # a finally block; a SIGKILLed runner leaves it patched, and saving it here would
+      # persist that dirty tree into later runs. Run 52792330856 applied the patch (log lines
+      # 2205-2206) and never reversed it, which is the state that must not be cached.
       - name: Save build inputs
         if: always()
         uses: actions/cache/save@v4
         with:
           key: huanmeng-cd88dp6-build-${{ runner.os }}-${{ github.run_id }}
           path: |
-            UniXNU/out/feeds
             UniXNU/.cache/mesa-work
             UniXNU/.cache/mesa-venv
             UniXNU/.cache/mesa-tools
