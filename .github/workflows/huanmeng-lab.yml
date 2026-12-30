@@ -249,9 +249,13 @@ jobs:
           set -euo pipefail
           # No --out: the work directory must stay under UniXNU/out, matching the tree the
           # earlier phases (defconfig/fetch/prepare) wrote and that staging reads.
+          # -D is required: `release` reads the device repository, and unlike package.sh
+          # it does not discover it on its own. Their build-12g-release.sh goes through
+          # package.sh, which supplies -D from board.toml [package] unixnu.
           W="${{ env.WORK_DIR }}"
+          DEVICE_DIR=../device
           SEED="$W/runtime/data.dbr"
-          args=(release --os macos-27 --target RELEASE --uefi ../uefi-sheng)
+          args=(release -D "$DEVICE_DIR" --os macos-27 --target RELEASE --uefi ../uefi-sheng)
           if [ -f "$SEED" ]; then args+=(--data-ramdisk "$SEED"); fi
           for a in $KERNEL_ARGS; do args+=(--kernel-arg "$a"); done
           echo "running: ./unixnu ${args[*]}"
@@ -322,7 +326,7 @@ jobs:
         with:
           name: huanmeng-build-logs
           path: |
-            UniXNU/out/huanmeng-release/release.log
+            UniXNU/out/sheng/*/*/release.log
             UniXNU/out/sheng/*/*/logs/*.log
             UniXNU/out/sheng/*/*/tree/build/native-metal/*.log
           retention-days: 3
