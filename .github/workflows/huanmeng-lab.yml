@@ -200,6 +200,13 @@ jobs:
           restore-keys: huanmeng-cd88dp6-build-${{ runner.os }}-
           path: |
             UniXNU/out/feeds
+            UniXNU/.cache/mesa-work
+            UniXNU/.cache/mesa-venv
+            UniXNU/.cache/mesa-tools
+            UniXNU/build/mesa-tu-macos27
+            UniXNU/build/mesa-compiler-host
+            UniXNU/build/native-metal-air-seed-macos27
+            UniXNU/build/native-metal-v2-work
             NativeMetal/target
             device/drivers/Ath12kWifi/deps
             device/.cache/firmware
@@ -435,6 +442,42 @@ jobs:
           path: artifacts/
           compression-level: 0
           retention-days: 3
+
+      # Save the expensive INPUTS even when a later step fails, so a retry does not refetch
+      # and rebuild them. Without this every retry rebuilt Mesa and the XNU tree from
+      # scratch (~13 minutes each), which made each iteration of the CI loop very slow.
+      #
+      # Only inputs and verified build caches go in, never the final products. Each entry
+      # is re-verified by the code that consumes it, so a restored copy cannot silently
+      # change the output:
+      #   * out/feeds                     git checkouts at pinned revisions
+      #   * .cache/mesa-work              checked against EXPECTED_MESA_COMMIT
+      #   * .cache/mesa-venv, mesa-tools  Mesa build environment
+      #   * build/mesa-tu-macos27         the 14 arm64e compiler archives, each lipo-checked
+      #   * build/native-metal-air-seed-macos27  AIR seed, keyed on a content stamp
+      #   * NativeMetal/target            Rust artifacts, keyed on a source stamp
+      #   * device/drivers/Ath12kWifi/deps        checked against tools/source-lock.json
+      #   * device/.cache/firmware        size and SHA-256 checked against its manifest
+      # Paths come from build-native-metal-plugin.py: ROOT/.cache/mesa-work,
+      # ROOT/build/mesa-tu-macos27, ROOT/build/native-metal-air-seed-macos27, where ROOT is
+      # the UniXNU checkout.
+      - name: Save build inputs
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          key: huanmeng-cd88dp6-build-${{ runner.os }}-${{ github.run_id }}
+          path: |
+            UniXNU/out/feeds
+            UniXNU/.cache/mesa-work
+            UniXNU/.cache/mesa-venv
+            UniXNU/.cache/mesa-tools
+            UniXNU/build/mesa-tu-macos27
+            UniXNU/build/mesa-compiler-host
+            UniXNU/build/native-metal-air-seed-macos27
+            UniXNU/build/native-metal-v2-work
+            NativeMetal/target
+            device/drivers/Ath12kWifi/deps
+            device/.cache/firmware
 
       - uses: actions/upload-artifact@v4
         if: failure()
