@@ -157,22 +157,29 @@ jobs:
 
       - name: Install build tools
         run: |
-          # The firmware must be built with LLVM 22, not whatever `llvm` resolves to today.
-          # huanmeng's own working workflow installs llvm@22 and lld@22 and points the
-          # uefi-toolchain symlinks at those keg-only formulae:
+          # The firmware's CLANGPDB toolchain must have clang and lld-link at the SAME
+          # release. util.py validate_clang_bin states it plainly:
           #
-          #     for name in ('clang', 'llvm-lib', 'llvm-rc', 'lld-link'):
-          #         package = 'lld@22' if name == 'lld-link' else 'llvm@22'
-          #         (toolchain / name).symlink_to('/opt/homebrew/opt/<package>/bin/<name>')
+          #     for name in CLANGPDB_TOOLS:          # clang, lld-link, llvm-lib, llvm-rc
+          #         raise Error('CLANGPDB tool missing or not executable') if absent
+          #     for name in ('clang', 'lld-link'):
+          #         versions.append(<x.y.z from --version>)
+          #     if not versions[0] or versions[0] != versions[1]:
+          #         raise Error('CLANGPDB requires matching LLVM and LLD releases')
           #
-          # Using the default `llvm`/`lld` made the UEFI link fail with
+          # Symlinking clang from `brew --prefix llvm` and lld-link from `brew --prefix lld`
+          # takes the two tools from independently versioned formulae, so their releases can
+          # differ. huanmeng's working workflow avoids that by pointing both at llvm@22 and
+          # lld@22, which Homebrew builds from the same llvm-project release (22.1.8). The
+          # failure this caused was:
           #
           #     lld-link: error: undefined symbol: BaseDebugLibSerialPortConstructor
           #       referenced by Silicon/Silicium/SiliciumPkg/Sec/Sec.c
           #
-          # The firmware's EDK II rules produce CLANGPDB objects, and a different major LLVM
-          # resolves them differently. The default llvm is still installed and used for Mesa
-          # and the NativeMetal plugin, which need the current clang.
+          # CLANGPDB_TOOLS names only four tools, so exactly those are symlinked, matching
+          # huanmeng's set. The default llvm stays installed for Mesa and the NativeMetal
+          # plugin, and its llvm-objcopy satisfies the plugin's host check, which looks
+          # specifically under /opt/homebrew/opt/llvm/bin.
           brew install dtc llvm lld llvm@22 lld@22 cmake mtools ninja bison pkgconf rustup unifdef openssl@3 zstd blacktop/tap/ipsw glslang
           LLVM22_PREFIX=$(brew --prefix llvm@22)
           LLD22_PREFIX=$(brew --prefix lld@22)
@@ -183,16 +190,27 @@ jobs:
           } >> "$GITHUB_PATH"
           TOOLCHAIN_DIR="$(pwd)/uefi-toolchain"
           mkdir -p "$TOOLCHAIN_DIR"
-          for name in clang llvm-lib llvm-rc llvm-nm llvm-objcopy; do
+          for name in clang llvm-lib llvm-rc; do
             ln -sf "$LLVM22_PREFIX/bin/$name" "$TOOLCHAIN_DIR/$name"
           done
           ln -sf "$LLD22_PREFIX/bin/lld-link" "$TOOLCHAIN_DIR/lld-link"
           echo "CLANG_BIN=$TOOLCHAIN_DIR/" >> "$GITHUB_ENV"
           echo "NATIVE_METAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
           echo "UNIXNU_NATIVEMETAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
-          echo "=== firmware toolchain (must be LLVM 22) ==="
-          "$TOOLCHAIN_DIR/clang" --version | head -2
-          "$TOOLCHAIN_DIR/lld-link" --version
+          # Reproduce validate_clang_bin here so a version mismatch fails this step rather
+          # than the firmware link 20 minutes later. The regex mirrors util.py's
+          # r'\b(\d+\.\d+\.\d+)\b' search over each tool's --version output.
+          PV=$("$TOOLCHAIN_DIR/clang" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+          LV=$("$TOOLCHAIN_DIR/lld-link" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+          echo "firmware clang    : ${PV:-unknown}"
+          echo "firmware lld-link : ${LV:-unknown}"
+          for t in clang lld-link llvm-lib llvm-rc; do
+            [ -x "$TOOLCHAIN_DIR/$t" ] || { echo "::error::missing CLANGPDB tool $t"; exit 1; }
+          done
+          if [ -z "$PV" ] || [ "$PV" != "$LV" ]; then
+            echo "::error title=CLANGPDB release mismatch::clang ($PV) and lld-link ($LV) must be the same LLVM release, as util.py validate_clang_bin requires."
+            exit 1
+          fi
           echo "default llvm for Mesa/NativeMetal: $(brew --prefix llvm)"
 
           # Rust: the pinned scripts/build-native-metal-plugin.py hardcodes 1.98.0 in four
