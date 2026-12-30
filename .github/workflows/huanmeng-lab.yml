@@ -128,7 +128,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.14'
-
       - name: Select Xcode
         run: |
           XCODE_DEV=""
@@ -195,12 +194,42 @@ jobs:
       - name: Prepare installation seed and root policies
         working-directory: UniXNU
         run: |
-          ./unixnu defconfig sheng_macos_defconfig -D ../device --os macos-27
+          # The pinned Ath12kWifi (70c9b342e2d2) predates the fix below and fails at
+          # `git clone --depth 1 --branch <ref>`: for a MOVING branch such as FreeBSD's
+          # releng/15.1, HEAD lands on the branch tip at clone time, so the assertion
+          # against the locked commit fails once that branch advances. The run of
+          # 2026-12-30 failed exactly there (expected 95719d8a, found 3eb35a58).
+          #
+          # Upstream's newer tools/fetch-sources.py adds a fetch-and-detach fallback for
+          # that case. Its tools/source-lock.json is byte-identical to the pin's, so
+          # taking just this script changes the fetch logic and not which sources are
+          # used. Verified by diffing the two files: the only difference is that fallback.
+          DEVICE_DIR=../device
+          FETCH="$DEVICE_DIR/drivers/Ath12kWifi/tools/fetch-sources.py"
+          if ! grep -q 'freshly_cloned' "$FETCH"; then
+            echo "Applying the fetch-and-detach fallback to $FETCH"
+            curl -fsSL \
+              https://raw.githubusercontent.com/UniXNU/Ath12kWifi/main/tools/fetch-sources.py \
+              -o "$FETCH"
+            grep -q 'freshly_cloned' "$FETCH" || { echo "::error::could not apply the fetch fix"; exit 1; }
+            python3 -c "import ast,sys; ast.parse(open('$FETCH').read())" \
+              || { echo "::error::the fetched script does not parse"; exit 1; }
+          else
+            echo "the pinned Ath12kWifi fetcher already has the fallback"
+          fi
+          PINNED_LOCK=$(git -C "$DEVICE_DIR/drivers/Ath12kWifi" show HEAD:tools/source-lock.json)
+          UPSTREAM_LOCK=$(curl -fsSL https://raw.githubusercontent.com/UniXNU/Ath12kWifi/main/tools/source-lock.json)
+          if [ "$PINNED_LOCK" != "$UPSTREAM_LOCK" ]; then
+            echo "::error title=source lock changed::The upstream Ath12kWifi source lock differs from the pin, so swapping the fetch script WOULD change which sources are used. Re-check this step."
+            exit 1
+          fi
+          echo "source locks are identical: the script swap does not change which sources are used"
+          ./unixnu defconfig sheng_macos_defconfig -D "$DEVICE_DIR" --os macos-27
           ./unixnu fetch --os macos-27
           if [ '${{ inputs.root_storage }}' = true ]; then
-            python3 ../device/scripts/prepare-macos-install.py
+            python3 "$DEVICE_DIR/scripts/prepare-macos-install.py"
           else
-            python3 ../device/scripts/prepare-macos-install.py --reuse-policies
+            python3 "$DEVICE_DIR/scripts/prepare-macos-install.py" --reuse-policies
           fi
 
       # huanmeng's own verified entry point (scripts/build-12g-release.sh) runs
