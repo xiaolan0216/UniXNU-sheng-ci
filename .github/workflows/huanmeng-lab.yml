@@ -170,19 +170,28 @@ jobs:
           echo "NATIVE_METAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
           echo "UNIXNU_NATIVEMETAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
 
-          RUST_CHANNEL="stable"
-          if [ -f "NativeMetal/rust-toolchain.toml" ]; then
-            PARSED=$(python3 - <<'PY'
-          import tomllib
-          from pathlib import Path
-          tc = tomllib.loads(Path('NativeMetal/rust-toolchain.toml').read_text()).get('toolchain', {})
-          print(tc.get('channel', 'stable'))
-          PY
-            )
-            [ -n "$PARSED" ] && RUST_CHANNEL="$PARSED"
-          fi
-          rustup toolchain install "$RUST_CHANNEL" --profile minimal --component rust-src
-          rustup default "$RUST_CHANNEL"
+          # Rust: the pinned scripts/build-native-metal-plugin.py hardcodes 1.98.0 in four
+          # places and its host check demands that exact channel WITH rust-src:
+          #
+          #     ver    = capture([rustc, '+1.98.0', '--version'])
+          #     comps  = capture([rustup, 'component', 'list', '--installed', '--toolchain', '1.98.0'])
+          #     has_src = any(c.startswith('rust-src') for c in comps)
+          #     record('rust_src_1_98', has_src, ...)
+          #
+          # Installing `stable` does not satisfy it: cargo then auto-installs 1.98.0 as a
+          # MINIMAL toolchain (no rust-src) and the check fails with
+          # "[ERROR] Host environment check failed: rust_src_1_98". Install 1.98.0 explicitly,
+          # with rust-src, and make it the default so `cargo +1.98.0` resolves to it.
+          # Upstream's newer script resolves the toolchain dynamically instead; the pin cannot.
+          rustup toolchain install 1.98.0 --profile minimal --component rust-src
+          rustup default 1.98.0
+          echo "=== rust toolchains ==="
+          rustup toolchain list
+          rustup component list --installed --toolchain 1.98.0 | head -20
+          rustc +1.98.0 --version
+          # The pinned script ignores this, but upstream's newer one reads it, so set it in
+          # case the device tree resolves the upstream revision of the script.
+          echo "UNIXNU_RUST_TOOLCHAIN=1.98.0" >> "$GITHUB_ENV"
 
       - name: Restore build inputs
         uses: actions/cache/restore@v4
