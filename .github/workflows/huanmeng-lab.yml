@@ -378,6 +378,73 @@ jobs:
             exit 1
           fi
           echo "source locks are identical: the script swap does not change which sources are used"
+
+          # Make the XNU __TEXT,__cstring path-independent. Without this the build fails at
+          # prelink with:
+          #
+          #     ValueError: No room for 0x1dbe20 bytes in __PRELINK_TEXT:
+          #     the largest free run is 0x1db750 bytes
+          #
+          # __FILE__ strings in XNU assert()/panic() calls embed the absolute build path, and
+          # a CI workspace path is far deeper than the path huanmeng builds from
+          # (/Users/runner/work/UniXNU-sheng-ci/UniXNU-sheng-ci/UniXNU/out/sheng/
+          #  macos-27.3-26C5035r/sheng_macos/tree/.cache/xnu-work). The extra path bytes
+          # inflate non-code __TEXT past the 0x1db000 budget that kernel-segment-slack.py
+          # documents for 26C5035r, and the hole in the IPSW kernelcache is fixed.
+          #
+          # Unmerged upstream PR UniXNU/UniXNU#405 ("pass -fmacro-prefix-map when building
+          # XNU to avoid __PRELINK_TEXT overflow") states the same cause and remedy: __FILE__
+          # strings add 20-40 KiB, and
+          #     EXTRA_CFLAGS="$EXTRA_CFLAGS -fmacro-prefix-map=$ROOT/.cache/xnu-work=xnu \
+          #                                       -fmacro-prefix-map=$ROOT=."
+          # keeps __TEXT,__cstring compact and path-independent. It reports verification on
+          # macOS 27.3 26C5035r with sheng_macos_defconfig.
+          #
+          # Neither the pin nor upstream main carries the flag, which is why huanmeng's own
+          # shallow-path builds pass and this deep-path CI build does not. The measurement
+          # agrees: the verified kernel uses 1,934,153 B of non-code __TEXT (0x1d8349, margin
+          # 11,447 B), while this build needs 1,949,216 B, about 15 KiB more.
+          #
+          # EXTRA_CFLAGS is initialised at line 296 with the default warning suppressions
+          # (${XNU_EXTRA_CFLAGS:-...}) and appended to later, so appending here keeps those
+          # defaults intact. tree.py copies scripts/ from the UniXNU checkout into the work
+          # tree, so editing the checkout is enough for the build to see it.
+          XNU_SCRIPT=UniXNU/scripts/build-xnu-4k-baseline.sh
+          if ! grep -q -- '-fmacro-prefix-map' "$XNU_SCRIPT"; then
+            echo "appending -fmacro-prefix-map to EXTRA_CFLAGS in $XNU_SCRIPT"
+            python3 - "$XNU_SCRIPT" <<'PY'
+          import sys
+          from pathlib import Path
+
+          path = Path(sys.argv[1])
+          text = path.read_text()
+          line_no = None
+          for i, line in enumerate(text.splitlines(), 1):
+              if line.startswith('EXTRA_CFLAGS=${XNU_EXTRA_CFLAGS:-'):
+                  line_no = i
+                  break
+          if line_no is None:
+              raise SystemExit('EXTRA_CFLAGS initialisation not found; refusing to guess')
+          lines = text.splitlines(keepends=True)
+          # $ROOT is defined at the top of the script as the tree root, and the xnu-work
+          # checkout the compiler sees is under $ROOT/.cache/xnu-work.
+          append = ('EXTRA_CFLAGS="$EXTRA_CFLAGS -fmacro-prefix-map=$ROOT/.cache/xnu-work=xnu'
+                    ' -fmacro-prefix-map=$ROOT=."\n')
+          lines.insert(line_no, append)
+          path.write_text(''.join(lines))
+          print(f'  inserted after line {line_no}')
+          result = path.read_text().splitlines()
+          for i in range(max(0, line_no - 2), min(len(result), line_no + 3)):
+              print(f'    {i+1:4}: {result[i][:130]}')
+          PY
+            grep -q -- '-fmacro-prefix-map' "$XNU_SCRIPT" \
+              || { echo "::error::the flag was not applied"; exit 1; }
+            bash -n "$XNU_SCRIPT" \
+              || { echo "::error::build-xnu-4k-baseline.sh no longer parses"; exit 1; }
+            echo "the patched XNU script parses"
+          else
+            echo "the XNU build script already carries -fmacro-prefix-map"
+          fi
           ./unixnu defconfig sheng_macos_defconfig -D "$DEVICE_DIR" --os macos-27
           ./unixnu fetch --os macos-27
           if [ '${{ inputs.root_storage }}' = true ]; then
