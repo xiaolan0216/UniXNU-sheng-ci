@@ -346,7 +346,12 @@ jobs:
           # -D is required: `release` reads the device repository, and unlike package.sh
           # it does not discover it on its own. Their build-12g-release.sh goes through
           # package.sh, which supplies -D from board.toml [package] unixnu.
-          W="${{ env.WORK_DIR }}"
+          #
+          # This step runs with working-directory UniXNU, so the work directory must be
+          # spelled relative to it. job env WORK_DIR is relative to the workspace root
+          # (UniXNU/out/...), and reusing that here produced UniXNU/UniXNU/out/... and
+          # failed with "mkdir: UniXNU: Not a directory".
+          W="$PWD/out/sheng/macos-27.3-26C5035r/sheng_macos"
           DEVICE_DIR=../device
           SEED="$W/runtime/data.dbr"
           args=(release -D "$DEVICE_DIR" --os macos-27 --target RELEASE --uefi ../uefi-sheng)
@@ -365,13 +370,20 @@ jobs:
           sys.path.insert(0, 'scripts')
           from unixnu.cli import parser
           from unixnu.config import Context
+          # Construct with -D so the work tree is unambiguous, then pass -D again on the
+          # real invocation instead of relying on the remembered device in state.json.
           ctx = Context(parser().parse_args(['build', 'userdata', '-D', '../device', '--os', 'macos-27']))
           objects = []
           for window in ctx.board['userdata']['windows']:
               name = window['name']
               objects += ['--object', f'{name}.vroot={ctx.tree}/build/verified-root-{name}/hashes.bin']
-          subprocess.run(['./unixnu', 'build', 'userdata', '--os', 'macos-27', *objects], check=True)
+          cmd = ['./unixnu', 'build', 'userdata', '-D', '../device', '--os', 'macos-27', *objects]
+          print('running:', ' '.join(cmd))
+          subprocess.run(cmd, check=True)
           PY
+          W="$PWD/out/sheng/macos-27.3-26C5035r/sheng_macos"
+          echo "=== userdata build outputs ==="
+          ls -la "$W/userdata" 2>/dev/null || echo "no userdata directory at $W/userdata"
 
       - name: Stage device artifacts
         env:
