@@ -299,6 +299,45 @@ jobs:
           print('  macOS payload timeout now:', mac.get('timeout'))
           assert mac.get('timeout') == -1, 'timeout was not applied'
           PY
+
+          # Turn the fingerprint service off. It is not needed to install macOS or reach the
+          # desktop, and stage-fingerprint-firmware.py is explicit that its inputs are
+          # owner-supplied:
+          #
+          #     """Check and stage owner-supplied stock signed fingerprint/Keymaster TAs;
+          #     no download."""
+          #
+          # It hard-fails unless .cache/firmware/qcom/sm8550/sheng holds fpcsheng.mbn
+          # (2,232,408 B, sha256 ef54db...) and keymint.mbn (409,688 B, sha256 094410...).
+          # Neither is in the pinned firmware repository: it carries fpcsheng.elf, which has
+          # the same size but a different digest (269b40...), and no keymint file at all.
+          # proprietary-files.txt lists neither. So the build cannot obtain them.
+          #
+          # build-boot-runtime.py line 727 gates the whole step on request['fingerprint'], so
+          # false removes the work cleanly; line 746 merely adds its hashes to the owner trust
+          # cache when it is present. Nothing else in the pipeline requires it.
+          python3 - <<'PY'
+          import re, tomllib
+          from pathlib import Path
+
+          path = Path('../device/board.toml')
+          text = path.read_text()
+          section = '["os_overrides"."macos-27.3-26C5035r"."payload"."runtime"]'
+          start = text.index(section)
+          end = text.index('[', start + len(section))
+          block = text[start:end]
+          new_block, n = re.subn(r'"fingerprint"\s*=\s*true\s*\n', '"fingerprint" = false\n', block, count=1)
+          if n == 0:
+              print('note: the macOS runtime override has no "fingerprint" = true')
+          else:
+              text = text[:start] + new_block + text[end:]
+              path.write_text(text)
+              print('set the macOS payload runtime fingerprint to false (owner-supplied TAs unavailable)')
+          board = tomllib.loads(path.read_text())
+          runtime = board['os_overrides']['macos-27.3-26C5035r']['payload']['runtime']
+          print('  payload.runtime.fingerprint =', runtime.get('fingerprint'))
+          assert runtime.get('fingerprint') is False, 'fingerprint was not disabled'
+          PY
           echo "=== the two board changes, as the merge sees them ==="
           python3 - <<'PY'
           import tomllib
@@ -306,6 +345,7 @@ jobs:
           mac = tomllib.loads(Path('../device/board.toml').read_text())['os_overrides']['macos-27.3-26C5035r']
           print('  remove list      :', mac['remove'])
           print('  payload.timeout  :', mac['payload'].get('timeout'))
+          print('  runtime.fingerprint:', mac['payload']['runtime'].get('fingerprint'))
           print('  install entry    :', mac['payload']['install']['title'])
           PY
           # The pinned Ath12kWifi (70c9b342e2d2) predates the fix below and fails at
