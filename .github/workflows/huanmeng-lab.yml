@@ -414,7 +414,16 @@ jobs:
           # (${XNU_EXTRA_CFLAGS:-...}) and appended to later, so appending here keeps those
           # defaults intact. tree.py copies scripts/ from the UniXNU checkout into the work
           # tree, so editing the checkout is enough for the build to see it.
-          XNU_SCRIPT=UniXNU/scripts/build-xnu-4k-baseline.sh
+          # This step runs with working-directory UniXNU, so the path is relative to that
+          # checkout: scripts/build-xnu-4k-baseline.sh. Prefixing it with UniXNU/ resolved to
+          # UniXNU/UniXNU/... and failed with
+          # "NotADirectoryError: ... 'UniXNU/scripts/build-xnu-4k-baseline.sh'".
+          XNU_SCRIPT=scripts/build-xnu-4k-baseline.sh
+          if [ ! -f "$XNU_SCRIPT" ]; then
+            echo "::error title=missing XNU build script::$XNU_SCRIPT does not exist (cwd $PWD)"
+            ls -la scripts/ | head -20
+            exit 1
+          fi
           if ! grep -q -- '-fmacro-prefix-map' "$XNU_SCRIPT"; then
             echo "appending -fmacro-prefix-map to EXTRA_CFLAGS in $XNU_SCRIPT"
             python3 - "$XNU_SCRIPT" <<'PY'
