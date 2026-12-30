@@ -49,6 +49,10 @@ env:
   NATIVEMETAL_REF: 075856095fb2deae8e5b3e92da80a7fcae8124ed
   COMMON_REPO: zus12873/UniXNU-sm8550-common
   COMMON_REF: 2dc650ca76ae38715cd0712e60a44b14fe251745
+  # The output root must be the same for every phase. config.py derives the work directory
+  # as `out_root / <device> / <os profile> / <config>`, so passing --out to only some
+  # commands would put the seed and the images in different trees and the staging step
+  # would copy nothing. Leaving it unset uses UniXNU/out for all of them.
   WORK_DIR: UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos
 
 jobs:
@@ -243,14 +247,16 @@ jobs:
           KERNEL_ARGS: ${{ inputs.kernel_args }}
         run: |
           set -euo pipefail
-          OUT="$PWD/out/huanmeng-release"
-          mkdir -p "$OUT"
-          SEED="$PWD/out/sheng/macos-27.3-26C5035r/sheng_macos/runtime/data.dbr"
-          args=(release --os macos-27 --out "$OUT" --target RELEASE --uefi ../uefi-sheng)
+          # No --out: the work directory must stay under UniXNU/out, matching the tree the
+          # earlier phases (defconfig/fetch/prepare) wrote and that staging reads.
+          W="${{ env.WORK_DIR }}"
+          SEED="$W/runtime/data.dbr"
+          args=(release --os macos-27 --target RELEASE --uefi ../uefi-sheng)
           if [ -f "$SEED" ]; then args+=(--data-ramdisk "$SEED"); fi
           for a in $KERNEL_ARGS; do args+=(--kernel-arg "$a"); done
           echo "running: ./unixnu ${args[*]}"
-          ./unixnu "${args[@]}" 2>&1 | tee "$OUT/release.log"
+          mkdir -p "$W"
+          ./unixnu "${args[@]}" 2>&1 | tee "$W/release.log"
 
       - name: Build userdata root image
         if: inputs.root_storage
@@ -286,6 +292,23 @@ jobs:
           fi
           echo "=== artifacts ==="
           ls -la artifacts/
+          # Fail loudly rather than uploading an empty artifact: a wrong output root once
+          # made every cp a no-op, and `|| true` would have hidden it.
+          BOOT_COUNT=$(ls artifacts/boot*.img 2>/dev/null | wc -l | tr -d ' ')
+          [ "$BOOT_COUNT" -ge 1 ] || {
+            echo "::error title=no boot image staged::Nothing matched $W/boot/boot*.img. The build output root and this path disagree."
+            echo "--- what exists under UniXNU/out ---"
+            find UniXNU/out -maxdepth 7 -type d | head -40
+            exit 1
+          }
+          echo "staged $BOOT_COUNT boot image(s)"
+          if [ "$ROOT_STORAGE" = true ]; then
+            [ -f artifacts/userdata-root.img.zst ] || {
+              echo "::error title=no root image staged::root_storage was true but userdata-root.img.zst is absent."
+              find UniXNU/out -name 'userdata-root*' | head -20
+              exit 1
+            }
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
