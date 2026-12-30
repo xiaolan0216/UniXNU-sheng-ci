@@ -550,7 +550,40 @@ jobs:
           W="$PWD/out/sheng/macos-27.3-26C5035r/sheng_macos"
           DEVICE_DIR=../device
           SEED="$W/runtime/data.dbr"
-          args=(release -D "$DEVICE_DIR" --os macos-27 --target RELEASE --uefi ../uefi-sheng)
+          # Do NOT pass --target RELEASE. The firmware must be built as DEBUG, which is also
+          # the default (config.py sets `args.target = args.target or 'DEBUG'`).
+          #
+          # SiliciumPkg.dsc.inc selects the debug libraries by target:
+          #
+          #     !if $(TARGET) == DEBUG
+          #       SerialPortLib|SiliciumPkg/Library/FrameBufferSerialPortLib/FrameBufferSerialPortLib.inf
+          #       DebugLib|MdePkg/Library/BaseDebugLibSerialPort/BaseDebugLibSerialPort.inf
+          #     !else
+          #       SerialPortLib|MdePkg/Library/BaseSerialPortLibNull/BaseSerialPortLibNull.inf
+          #       DebugLib|MdePkg/Library/BaseDebugLibNull/BaseDebugLibNull.inf
+          #     !endif
+          #
+          # Sec.c declares the constructors it relies on by hand and calls them unconditionally:
+          #
+          #     // The library constructors ProcessLibraryConstructorList () runs for this module, in its
+          #     // generated order, called one by one so the screen shows which one a stall is in
+          #     // (an entry here that the generated list lacks fails to link, which is the check).
+          #     extern RETURN_STATUS EFIAPI BaseDebugLibSerialPortConstructor (VOID);
+          #     ...
+          #     BaseDebugLibSerialPortConstructor ();        // line 184
+          #
+          # Sec.inf lists no [LibraryClasses] at all, so DebugLib comes from the platform DSC.
+          # BaseDebugLibNull does not define BaseDebugLibSerialPortConstructor, so a RELEASE
+          # build cannot link Sec:
+          #
+          #     lld-link: error: undefined symbol: BaseDebugLibSerialPortConstructor
+          #       referenced by Silicon/Silicium/SiliciumPkg/Sec/Sec.c
+          #
+          # That is exactly what `--target RELEASE` produced. The device's own
+          # scripts/package.sh - which huanmeng's working workflow runs - passes no target at
+          # all and therefore gets DEBUG, and the boot entry the payload expects is
+          # Build/shengPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd, which matches DEBUG too.
+          args=(release -D "$DEVICE_DIR" --os macos-27 --uefi ../uefi-sheng)
           if [ -f "$SEED" ]; then args+=(--data-ramdisk "$SEED"); fi
           for a in $KERNEL_ARGS; do args+=(--kernel-arg "$a"); done
           echo "running: ./unixnu ${args[*]}"
