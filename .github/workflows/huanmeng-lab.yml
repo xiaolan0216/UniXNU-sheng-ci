@@ -35,8 +35,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: huanmeng-lab-${{ github.ref }}-${{ inputs.root_storage }}
+  # No group: several macOS runs of this workflow may queue independently. A group here kept
+  # only one running plus one pending and cancelled older pending runs, which made the
+  # intended "queue a retry" strategy self-defeating. Runner availability is the real
+  # bottleneck, so independent runs are the correct arrangement.
+  group: huanmeng-lab-${{ github.run_id }}
   cancel-in-progress: false
+
 
 env:
   CORE_REPO: zus12873/UniXNU
