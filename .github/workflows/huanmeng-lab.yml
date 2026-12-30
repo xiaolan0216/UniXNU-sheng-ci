@@ -1,0 +1,276 @@
+name: sheng macOS lab (huanmeng pins)
+
+# Builds the macOS 27.3 image set from the exact revisions zus12873/unixnu-huanmeng
+# records as hardware-verified for this device (sheng, SM8550, 12 GiB), milestone
+# cd88dp6-16k. Pins come from manifest/repos-sync.json (synced 2026-12-19):
+#
+#   UniXNU               716bf7aa7ca58e9b3483d4f2b3bf3841b6c5daaa  (+158 upstream)
+#   UniXNU-sheng         367aba21016358c0ad2ce2d08fef32a514ab0136  (+342 upstream)
+#   uefi-sheng           ec496e3ff2d4edf7df3fb06800397f44d776820c  (+5 upstream)
+#   NativeMetal          075856095fb2deae8e5b3e92da80a7fcae8124ed  (+13 upstream)
+#   UniXNU-sm8550-common 2dc650ca76ae38715cd0712e60a44b14fe251745  (feeds.toml pin)
+#
+# All are public; every submodule commit these trees record was verified to exist in the
+# UniXNU organization's repositories, so `submodules: recursive` resolves them.
+#
+# WHY A MATCHED SET MATTERS: the huanmeng board.toml uses the older boot image layout
+# (no header_version, no embed_ramdisk_in_kernel), which pairs with firmware that has no
+# BootShim mailbox handshake (ec496e3f). Upstream's board.toml embeds the ramdisk in the
+# kernel and needs the handshake (f8cd5789). Mixing them produced the 2026-12-21 failure
+# where the menu reported "no boot entry found". The guard step below enforces the pair.
+
+on:
+  workflow_dispatch:
+    inputs:
+      root_storage:
+        description: Build the userdata root image (required for a fresh install)
+        type: boolean
+        default: true
+      kernel_args:
+        description: Extra kernel arguments (space separated)
+        type: string
+        default: "dp=3 gpu-acd=1 gpu-ifpc=1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: huanmeng-lab-${{ github.ref }}-${{ inputs.root_storage }}
+  cancel-in-progress: false
+
+env:
+  CORE_REPO: zus12873/UniXNU
+  CORE_REF: 716bf7aa7ca58e9b3483d4f2b3bf3841b6c5daaa
+  DEVICE_REPO: zus12873/UniXNU-sheng
+  DEVICE_REF: 367aba21016358c0ad2ce2d08fef32a514ab0136
+  UEFI_REPO: zus12873/uefi-sheng
+  UEFI_REF: ec496e3ff2d4edf7df3fb06800397f44d776820c
+  NATIVEMETAL_REPO: zus12873/NativeMetal
+  NATIVEMETAL_REF: 075856095fb2deae8e5b3e92da80a7fcae8124ed
+  COMMON_REPO: zus12873/UniXNU-sm8550-common
+  COMMON_REF: 2dc650ca76ae38715cd0712e60a44b14fe251745
+  WORK_DIR: UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos
+
+jobs:
+  images:
+    runs-on: macos-26
+    timeout-minutes: 360
+    env:
+      UNIXNU_IPSW_JOBS: 16
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      GITHUB_TOKEN: ${{ github.token }}
+      UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+      UNIXNU_LAB_PASSWORD: ${{ secrets.UNIXNU_LAB_PASSWORD }}
+      UNIXNU_FIRMWARE_DEFINES: SHENG_RAM_GB=12
+    steps:
+      - name: Check out device sources
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.DEVICE_REPO }}
+          ref: ${{ env.DEVICE_REF }}
+          path: device
+          submodules: recursive
+
+      - name: Check out core sources
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.CORE_REPO }}
+          ref: ${{ env.CORE_REF }}
+          path: UniXNU
+          submodules: recursive
+
+      - name: Check out NativeMetal sources
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.NATIVEMETAL_REPO }}
+          ref: ${{ env.NATIVEMETAL_REF }}
+          path: NativeMetal
+
+      - name: Check out shared SoC sources
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.COMMON_REPO }}
+          ref: ${{ env.COMMON_REF }}
+          path: UniXNU-sm8550-common
+
+      - name: Check out firmware sources
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.UEFI_REPO }}
+          ref: ${{ env.UEFI_REF }}
+          path: uefi-sheng
+          submodules: false
+
+      - name: Verify the boot layout and firmware are a matched pair
+        run: |
+          python3 - <<'PY'
+          import tomllib
+          from pathlib import Path
+
+          board = tomllib.loads(Path('device/board.toml').read_text())
+          mac = board.get('os_overrides', {}).get('macos-27.3-26C5035r', {})
+          image = (mac.get('bootimg', {}) or {}).get('image', {}) or (board.get('bootimg', {}) or {}).get('image', {})
+          embedded = bool(image.get('embed_ramdisk_in_kernel'))
+          header = image.get('header_version', 0)
+
+          shim = Path('uefi-sheng/BootShim/BootShim.S').read_text()
+          handshake = ('UNXNRDK1' in shim) or ('0xA70FF000' in shim)
+
+          print(f'board.toml  : header_version={header} embed_ramdisk_in_kernel={embedded}')
+          print(f'BootShim    : mailbox handshake={handshake}')
+          if embedded and not handshake:
+              raise SystemExit('MISMATCH: the layout embeds the ramdisk but the BootShim '
+                               'has no mailbox handshake; the menu would report '
+                               '"no boot entry found".')
+          print('Layout and firmware are a matched pair.')
+          PY
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: Select Xcode
+        run: |
+          XCODE_DEV=""
+          if [ -d "/Applications/Xcode_26.6.app/Contents/Developer" ]; then
+            XCODE_DEV="/Applications/Xcode_26.6.app/Contents/Developer"
+          else
+            LATEST_26=$(ls -d /Applications/Xcode_26.*.app 2>/dev/null | sort -V | tail -n 1 || true)
+            if [ -n "$LATEST_26" ] && [ -d "$LATEST_26/Contents/Developer" ]; then
+              XCODE_DEV="$LATEST_26/Contents/Developer"
+            elif [ -d "/Applications/Xcode.app/Contents/Developer" ]; then
+              XCODE_DEV="/Applications/Xcode.app/Contents/Developer"
+            fi
+          fi
+          [ -n "$XCODE_DEV" ] || { echo "No usable Xcode installation found under /Applications" >&2; exit 1; }
+          echo "DEVELOPER_DIR=$XCODE_DEV" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$XCODE_DEV" xcodebuild -version
+          DEVELOPER_DIR="$XCODE_DEV" xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Install build tools
+        run: |
+          brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup unifdef openssl@3 zstd blacktop/tap/ipsw glslang
+          LLVM_PREFIX=$(brew --prefix llvm)
+          LLD_PREFIX=$(brew --prefix lld)
+          BISON_PREFIX=$(brew --prefix bison)
+          {
+            echo "$HOME/.cargo/bin"
+            echo "$BISON_PREFIX/bin"
+          } >> "$GITHUB_PATH"
+          TOOLCHAIN_DIR="$(pwd)/uefi-toolchain"
+          mkdir -p "$TOOLCHAIN_DIR"
+          for name in clang llvm-lib llvm-rc llvm-nm llvm-objcopy; do
+            ln -sf "$LLVM_PREFIX/bin/$name" "$TOOLCHAIN_DIR/$name"
+          done
+          ln -sf "$LLD_PREFIX/bin/lld-link" "$TOOLCHAIN_DIR/lld-link"
+          echo "CLANG_BIN=$TOOLCHAIN_DIR/" >> "$GITHUB_ENV"
+          echo "NATIVE_METAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
+          echo "UNIXNU_NATIVEMETAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
+
+          RUST_CHANNEL="stable"
+          if [ -f "NativeMetal/rust-toolchain.toml" ]; then
+            PARSED=$(python3 - <<'PY'
+          import tomllib
+          from pathlib import Path
+          tc = tomllib.loads(Path('NativeMetal/rust-toolchain.toml').read_text()).get('toolchain', {})
+          print(tc.get('channel', 'stable'))
+          PY
+            )
+            [ -n "$PARSED" ] && RUST_CHANNEL="$PARSED"
+          fi
+          rustup toolchain install "$RUST_CHANNEL" --profile minimal --component rust-src
+          rustup default "$RUST_CHANNEL"
+
+      - name: Restore build inputs
+        uses: actions/cache/restore@v4
+        with:
+          key: huanmeng-cd88dp6-build-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: huanmeng-cd88dp6-build-${{ runner.os }}-
+          path: |
+            UniXNU/out/feeds
+            NativeMetal/target
+            device/drivers/Ath12kWifi/deps
+            device/.cache/firmware
+
+      - name: Prepare installation seed and root policies
+        working-directory: UniXNU
+        run: |
+          ./unixnu defconfig sheng_macos_defconfig -D ../device --os macos-27
+          ./unixnu fetch --os macos-27
+          if [ '${{ inputs.root_storage }}' = true ]; then
+            python3 ../device/scripts/prepare-macos-install.py
+          else
+            python3 ../device/scripts/prepare-macos-install.py --reuse-policies
+          fi
+
+      # huanmeng's own verified entry point (scripts/build-12g-release.sh) runs
+      # `./unixnu release` from UniXNU/, with SHENG_RAM_GB=12 in the firmware defines
+      # (set at job level). --no-deps is deliberately omitted: their script uses it only
+      # because they mount extra modified modules; a pin build fetches its own deps.
+      - name: Build kernel, payload and boot image
+        id: release
+        working-directory: UniXNU
+        env:
+          KERNEL_ARGS: ${{ inputs.kernel_args }}
+        run: |
+          set -euo pipefail
+          OUT="$PWD/out/huanmeng-release"
+          mkdir -p "$OUT"
+          SEED="$PWD/out/sheng/macos-27.3-26C5035r/sheng_macos/runtime/data.dbr"
+          args=(release --os macos-27 --out "$OUT" --target RELEASE --uefi ../uefi-sheng)
+          if [ -f "$SEED" ]; then args+=(--data-ramdisk "$SEED"); fi
+          for a in $KERNEL_ARGS; do args+=(--kernel-arg "$a"); done
+          echo "running: ./unixnu ${args[*]}"
+          ./unixnu "${args[@]}" 2>&1 | tee "$OUT/release.log"
+
+      - name: Build userdata root image
+        if: inputs.root_storage
+        working-directory: UniXNU
+        run: |
+          python3 - <<'PY'
+          import subprocess, sys
+          sys.path.insert(0, 'scripts')
+          from unixnu.cli import parser
+          from unixnu.config import Context
+          ctx = Context(parser().parse_args(['build', 'userdata', '-D', '../device', '--os', 'macos-27']))
+          objects = []
+          for window in ctx.board['userdata']['windows']:
+              name = window['name']
+              objects += ['--object', f'{name}.vroot={ctx.tree}/build/verified-root-{name}/hashes.bin']
+          subprocess.run(['./unixnu', 'build', 'userdata', '--os', 'macos-27', *objects], check=True)
+          PY
+
+      - name: Stage device artifacts
+        env:
+          ROOT_STORAGE: ${{ inputs.root_storage }}
+        run: |
+          mkdir -p artifacts
+          W="${{ env.WORK_DIR }}"
+          cp -v "$W"/boot/boot*.img artifacts/ 2>/dev/null || true
+          cp -v "$W"/payload/payload.img artifacts/ 2>/dev/null || true
+          cp -v "$W"/kernel/kernel.macho artifacts/ 2>/dev/null || true
+          cp -v "$W"/package.manifest.json artifacts/ 2>/dev/null || true
+          [ -f "$W/runtime/data.dbr" ] && cp -v "$W/runtime/data.dbr" artifacts/
+          if [ "$ROOT_STORAGE" = true ] && [ -f "$W/userdata/userdata-root.img" ]; then
+            cp -v "$W/userdata/userdata-root.json" artifacts/
+            zstd -T0 -3 --sparse "$W/userdata/userdata-root.img" -o artifacts/userdata-root.img.zst
+          fi
+          echo "=== artifacts ==="
+          ls -la artifacts/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sheng-huanmeng
+          path: artifacts/
+          compression-level: 0
+          retention-days: 3
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: huanmeng-build-logs
+          path: |
+            UniXNU/out/huanmeng-release/release.log
+            UniXNU/out/sheng/*/*/logs/*.log
+            UniXNU/out/sheng/*/*/tree/build/native-metal/*.log
+          retention-days: 3
