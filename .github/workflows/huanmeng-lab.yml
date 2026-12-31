@@ -49,7 +49,35 @@ env:
   DEVICE_REPO: zus12873/UniXNU-sheng
   DEVICE_REF: 367aba21016358c0ad2ce2d08fef32a514ab0136
   UEFI_REPO: zus12873/uefi-sheng
-  UEFI_REF: ec496e3ff2d4edf7df3fb06800397f44d776820c
+  # 8156d2e5, the ref huanmeng's own macos-lab.yml checks out for firmware.
+  #
+  # The manifest pins ec496e3f instead, and that revision's MemoryMapLib.c hardcodes bank-1 DRAM
+  # ranges captured from ONE specific 12 GiB unit. Its own comment says so:
+  #
+  #     // A second unit (24018RPACC, 12 GiB, OS3.0.305.0 firmware) took the same abort lower, at
+  #     // 0x8B9D00000 ... Its bootloader's device tree (/memory, read on the tablet) lists
+  #     // 0x880000000 + 0x39D00000 and 0x8B9F00000 + 0x1E00000 here and leaves out
+  #     // 0x8B9D00000..0x8B9F00000 and 0x8BBD00000..0x8C0000000, so these two entries follow that
+  #     // list. They are right for that unit only.
+  #
+  #     {"DRAM bank 1 low",  0x880000000, 0x39D00000, ...}   // the 12 GiB constant
+  #     {"DRAM bank 1 mid",  0x8B9F00000, 0x01E00000, ...}
+  #     {"DRAM bank 1 high", 0x8C0000000, 0x240000000, ...}
+  #
+  # On the target tablet (serial bf5ba9e, not 24018RPACC) the image built with ec496e3f is accepted
+  # by the bootloader - the ARM64 shim header is valid and every layout gate passes - but the device
+  # leaves fastboot for only 1-21 seconds, returns to fastboot, and shows a black screen. Programming
+  # DRAM ranges that do not match this unit would fault during SEC/PEI memory setup and produce
+  # exactly that.
+  #
+  # 8156d2e5 uses the generic constants instead:
+  #
+  #     {"DRAM bank 1 low",  0x880000000, 0x3B300000, ...}   // the 8 GiB-era constant
+  #     {"DRAM bank 1 high", 0x8C0000000, 0x140000000, ...}
+  #
+  # and it is the ref huanmeng's workflow builds, so it is the configuration with the better
+  # evidence behind it for this tablet.
+  UEFI_REF: 8156d2e54a9f57818dc8b415a1a7dc28ad9ba4be
   NATIVEMETAL_REPO: zus12873/NativeMetal
   NATIVEMETAL_REF: 075856095fb2deae8e5b3e92da80a7fcae8124ed
   COMMON_REPO: zus12873/UniXNU-sm8550-common
