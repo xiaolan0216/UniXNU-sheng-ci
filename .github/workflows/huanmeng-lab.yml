@@ -45,9 +45,22 @@ concurrency:
 
 env:
   CORE_REPO: zus12873/UniXNU
-  CORE_REF: 716bf7aa7ca58e9b3483d4f2b3bf3841b6c5daaa
+  # 2fcc75f3, the UniXNU tip the author's "UniXNU macOS OTA 27.3.2" was built from.
+  #
+  # The OTA notes name it directly: "vgvfs 构建（UniXNU 2fcc75f3 + 796368ae，UniXNU-sheng
+  # b1bbf0e），默认开启 owner-vg-vfs=1". The commit chain resolves cleanly:
+  #
+  #     796368ae (2026-12-23T13:29)  parents=cc2d2cff   <- huanmeng/20261223's tip
+  #     2fcc75f3 (2026-12-23T17:44)  parents=796368ae
+  #
+  # superseding the manifest's 716bf7aa (huanmeng/main, 2026-12-19), which was 12 days older.
+  CORE_REF: 2fcc75f3f98fcdddad5d4472afe3a7085fe916b0
   DEVICE_REPO: zus12873/UniXNU-sheng
-  DEVICE_REF: 367aba21016358c0ad2ce2d08fef32a514ab0136
+  # b1bbf0e, the UniXNU-sheng tip named in the same OTA notes (2026-12-23T17:53).
+  #
+  # Its branch huanmeng/20261223 is d076e96b; b1bbf0e sits above it. The manifest's 367aba21
+  # (huanmeng/main, 2026-12-19) is the older revision this replaces.
+  DEVICE_REF: b1bbf0e4a883bd135ae645b1d335af88f80b419c
   UEFI_REPO: zus12873/uefi-sheng
   # f8cd5789 - the revision whose BootShim implements the mailbox handshake.
   #
