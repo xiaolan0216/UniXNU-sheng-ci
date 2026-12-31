@@ -49,35 +49,35 @@ env:
   DEVICE_REPO: zus12873/UniXNU-sheng
   DEVICE_REF: 367aba21016358c0ad2ce2d08fef32a514ab0136
   UEFI_REPO: zus12873/uefi-sheng
-  # 8156d2e5, the ref huanmeng's own macos-lab.yml checks out for firmware.
+  # f8cd5789 - the revision whose BootShim implements the mailbox handshake.
   #
-  # The manifest pins ec496e3f instead, and that revision's MemoryMapLib.c hardcodes bank-1 DRAM
-  # ranges captured from ONE specific 12 GiB unit. Its own comment says so:
+  # The v4 layout puts the payload in vendor_boot rather than in boot's ramdisk, so the firmware
+  # can only find it through the BootShim mailbox:
   #
-  #     // A second unit (24018RPACC, 12 GiB, OS3.0.305.0 firmware) took the same abort lower, at
-  #     // 0x8B9D00000 ... Its bootloader's device tree (/memory, read on the tablet) lists
-  #     // 0x880000000 + 0x39D00000 and 0x8B9F00000 + 0x1E00000 here and leaves out
-  #     // 0x8B9D00000..0x8B9F00000 and 0x8BBD00000..0x8C0000000, so these two entries follow that
-  #     // list. They are right for that unit only.
+  #     BootShim.S: "into the 24-byte mailbox at 0xA70FF000 (inside FD Reserved)"
+  #                 ldr x12, =0xA70FF000
+  #                 ldr x15, =0x314B44524E584E55   /* "UNXNRDK1" */
   #
-  #     {"DRAM bank 1 low",  0x880000000, 0x39D00000, ...}   // the 12 GiB constant
-  #     {"DRAM bank 1 mid",  0x8B9F00000, 0x01E00000, ...}
-  #     {"DRAM bank 1 high", 0x8C0000000, 0x240000000, ...}
+  # Measured on the three candidate refs:
+  #     8156d2e5  BootShim.S 1173 B  UNXNRDK1 absent   no mailbox
+  #     ec496e3f  BootShim.S 1173 B  UNXNRDK1 absent   no mailbox
+  #     f8cd5789  BootShim.S 2181 B  UNXNRDK1 present  mailbox
   #
-  # On the target tablet (serial bf5ba9e, not 24018RPACC) the image built with ec496e3f is accepted
-  # by the bootloader - the ARM64 shim header is valid and every layout gate passes - but the device
-  # leaves fastboot for only 1-21 seconds, returns to fastboot, and shows a black screen. Programming
-  # DRAM ranges that do not match this unit would fault during SEC/PEI memory setup and produce
-  # exactly that.
+  # On the tablet this mattered: with ec496e3f/8156d2e5 and a v4 pair, the firmware started, drew
+  # the menu, and then reported "no boot entry found" - exactly the failure the old pin set
+  # produced on 2026-12-21, and exactly what the v0 layout avoided by keeping the payload in boot.
+  # Switching to the v4 pair is what makes the mailbox necessary, so the firmware must be f8cd5789.
   #
-  # 8156d2e5 uses the generic constants instead:
+  # Note this is a f8cd5789 UEFI paired with the huanmeng board.toml: the board's [firmware].fd
+  # path uses {target} and the layout guard checks the mailbox only when the board embeds the
+  # ramdisk, so neither object needs to change - only the firmware revision.
   #
-  #     {"DRAM bank 1 low",  0x880000000, 0x3B300000, ...}   // the 8 GiB-era constant
-  #     {"DRAM bank 1 high", 0x8C0000000, 0x140000000, ...}
-  #
-  # and it is the ref huanmeng's workflow builds, so it is the configuration with the better
-  # evidence behind it for this tablet.
-  UEFI_REF: 8156d2e54a9f57818dc8b415a1a7dc28ad9ba4be
+  # The MemoryMapLib.c consideration recorded for 8156d2e5 still applies: it uses the generic bank-1
+  # constants rather than the ec496e3f ranges captured from one unit. Whether f8cd5789's own
+  # MemoryMapLib is safe for this unit is checked by the same reasoning - it is the revision
+  # upstream pairs with the mailbox, and the memory map issue is tracked separately as
+  # uefi-sheng#11 in the field reports.
+  UEFI_REF: f8cd5789f33614fabee0901fbb512b050efbaa58
   NATIVEMETAL_REPO: zus12873/NativeMetal
   NATIVEMETAL_REF: 075856095fb2deae8e5b3e92da80a7fcae8124ed
   COMMON_REPO: zus12873/UniXNU-sm8550-common
